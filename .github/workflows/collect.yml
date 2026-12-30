@@ -1,0 +1,42 @@
+name: Collect occupancy
+
+on:
+  schedule:
+    # Every 10 minutes. Times are UTC and cover the opening hours in both summer
+    # and winter time; the script itself skips readings when the pool is closed.
+    # Starting at minute 3 avoids the busy full hour on GitHub.
+    - cron: "3-53/10 4-21 * * *"
+  workflow_dispatch: # adds a "Run workflow" button on GitHub
+
+permissions:
+  contents: write # needed to save the data
+
+concurrency:
+  group: collect
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Read the page
+        run: python3 collector/collect.py ${{ github.event_name == 'workflow_dispatch' && '--force' || '' }}
+
+      - name: Save the data
+        if: ${{ !cancelled() }} # also save failed readings
+        run: |
+          if [ -z "$(git status --porcelain data)" ]; then
+            echo "Nothing new to save."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data
+          git commit -m "Add reading $(date -u +'%Y-%m-%d %H:%M') UTC"
+          for attempt in 1 2 3; do
+            git push && exit 0
+            git pull --rebase
+          done
+          exit 1
